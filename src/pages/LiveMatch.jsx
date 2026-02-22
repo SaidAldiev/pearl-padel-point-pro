@@ -39,7 +39,6 @@ export default function LiveMatch() {
   const [showDiscardDialog, setShowDiscardDialog] = useState(false);
   const [showWinnerModal, setShowWinnerModal] = useState(false);
   const [winner, setWinner] = useState(null);
-  const [servingTeam, setServingTeam] = useState(1);
   const [pointHistory, setPointHistory] = useState([]);
   const [showAdOverlay, setShowAdOverlay] = useState(false);
 
@@ -72,6 +71,20 @@ export default function LiveMatch() {
     },
     onSuccess: () => refetch(),
   });
+
+  // Serving is determined by total games played in current set: team1 serves odd games (1,3,5...), team2 serves even games (2,4,6...)
+  // Total games = team1_games + team2_games at start of current game
+  const getServingTeam = useCallback((team1Games, team2Games, setHistory) => {
+    // Count total games played across all completed sets
+    const completedSetGames = (setHistory || []).reduce((acc, s) => acc + s.team1_games + s.team2_games, 0);
+    const currentSetGames = team1Games + team2Games;
+    const totalGamesPlayed = completedSetGames + currentSetGames;
+    // Odd total games played = team2 serves, even = team1 serves (0-indexed: game 1 = 0 total played = team1)
+    return totalGamesPlayed % 2 === 0 ? 1 : 2;
+  }, []);
+
+  // Derive serving team from match data (no local state needed)
+  const servingTeam = match ? getServingTeam(match.team1_games, match.team2_games, match.set_history) : 1;
 
   // Calculate next point in padel scoring
   const getNextPoint = useCallback((currentPoint, opponentPoint, isDeuce) => {
@@ -117,6 +130,7 @@ export default function LiveMatch() {
       set_history: match.set_history,
       total_points_team1: match.total_points_team1,
       total_points_team2: match.total_points_team2,
+      point_log: match.point_log,
     }]);
 
     let newMatch = { ...match };
@@ -131,73 +145,58 @@ export default function LiveMatch() {
     
     const nextPoint = getNextPoint(currentPoint, opponentPoint, currentPoint === '40' && opponentPoint === '40');
 
+    // Build point log entry
+    const currentSetIndex = (newMatch.set_history || []).length;
+    const currentGameInSet = newMatch.team1_games + newMatch.team2_games;
+    let pointResult = 'point';
+
     if (nextPoint === 'WIN') {
       // Won the game
       newMatch[`${scoringTeam}_games`] += 1;
       newMatch.team1_points = '0';
       newMatch.team2_points = '0';
-
-      // Toggle serve after each game
-      setServingTeam(prev => prev === 1 ? 2 : 1);
+      pointResult = 'game';
 
       // Check for set win
       const scoringGames = newMatch[`${scoringTeam}_games`];
       const opponentGames = newMatch[`${otherTeam}_games`];
       
-      // Normal win: 6 games with 2+ game lead
-      if (scoringGames >= 6 && scoringGames - opponentGames >= 2) {
-        // Won the set
+      const wonSet = (scoringGames >= 6 && scoringGames - opponentGames >= 2) ||
+                     (scoringGames === 7 && opponentGames === 6);
+
+      if (wonSet) {
         newMatch[`${scoringTeam}_sets`] += 1;
-        
-        // Record set in history
-        const setResult = {
-          team1_games: newMatch.team1_games,
-          team2_games: newMatch.team2_games
-        };
+        const setResult = { team1_games: newMatch.team1_games, team2_games: newMatch.team2_games };
         newMatch.set_history = [...(newMatch.set_history || []), setResult];
-        
         newMatch.team1_games = 0;
         newMatch.team2_games = 0;
+        pointResult = 'set';
 
-        // Check for match win
         if (newMatch[`${scoringTeam}_sets`] >= newMatch.sets_to_win) {
           newMatch.status = 'completed';
           newMatch.winner = scoringTeam;
           newMatch.completed_at = new Date().toISOString();
           setWinner(scoringTeam);
           setShowWinnerModal(true);
-        }
-      }
-      // Tiebreak at 6-6: first to 7 wins
-      else if (scoringGames === 7 && opponentGames === 6) {
-        // Won the set via tiebreak
-        newMatch[`${scoringTeam}_sets`] += 1;
-        
-        // Record set in history
-        const setResult = {
-          team1_games: newMatch.team1_games,
-          team2_games: newMatch.team2_games
-        };
-        newMatch.set_history = [...(newMatch.set_history || []), setResult];
-        
-        newMatch.team1_games = 0;
-        newMatch.team2_games = 0;
-
-        // Check for match win
-        if (newMatch[`${scoringTeam}_sets`] >= newMatch.sets_to_win) {
-          newMatch.status = 'completed';
-          newMatch.winner = scoringTeam;
-          newMatch.completed_at = new Date().toISOString();
-          setWinner(scoringTeam);
-          setShowWinnerModal(true);
+          pointResult = 'match';
         }
       }
     } else if (opponentPoint === 'AD') {
-      // Opponent had advantage, back to deuce
       newMatch[`${otherTeam}_points`] = '40';
     } else {
       newMatch[`${scoringTeam}_points`] = nextPoint;
     }
+
+    // Append to point log
+    const logEntry = {
+      team: scoringTeam,
+      set: currentSetIndex + 1,
+      game: currentGameInSet + 1,
+      team1_points_before: currentPoint === undefined || scoringTeam === 'team1' ? match.team1_points : match.team1_points,
+      team2_points_before: scoringTeam === 'team2' ? match.team2_points : match.team2_points,
+      result: pointResult,
+    };
+    newMatch.point_log = [...(newMatch.point_log || []), logEntry];
 
     updateMutation.mutate(newMatch);
   }, [match, getNextPoint, updateMutation]);
@@ -216,17 +215,19 @@ export default function LiveMatch() {
     toast.success('Point undone');
   };
 
-  const handleEndMatch = () => {
-    const winner = match.team1_sets > match.team2_sets ? 'team1' : 
-                   match.team2_sets > match.team1_sets ? 'team2' : null;
-    
-    updateMutation.mutate({
-      status: 'completed',
-      winner,
-      completed_at: new Date().toISOString()
-    });
+  const handleEndMatch = async () => {
+    const winnerTeam = match.team1_sets > match.team2_sets ? 'team1' : 
+                       match.team2_sets > match.team1_sets ? 'team2' : null;
     
     setShowEndDialog(false);
+
+    await base44.entities.Match.update(matchId, {
+      ...match,
+      status: 'completed',
+      winner: winnerTeam,
+      completed_at: new Date().toISOString()
+    });
+
     toast.success('Match ended');
     navigate(createPageUrl('Home'));
   };

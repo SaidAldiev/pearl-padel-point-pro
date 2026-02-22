@@ -55,6 +55,7 @@ import Players from './pages/Players';
 import Profile from './pages/Profile';
 import Standings from './pages/Standings';
 import Statistics from './pages/Statistics';
+import NewTournament from './pages/NewTournament';
 import __Layout from './Layout.jsx';
 
 
@@ -67,6 +68,7 @@ export const PAGES = {
     "Profile": Profile,
     "Standings": Standings,
     "Statistics": Statistics,
+    "NewTournament": NewTournament,
 }
 
 export const pagesConfig = {

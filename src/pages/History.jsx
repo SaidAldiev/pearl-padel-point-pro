@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import MatchCard from '@/components/match/MatchCard';
+import PointLog from '@/components/match/PointLog';
 
 export default function History() {
   const navigate = useNavigate();
@@ -151,9 +152,8 @@ export default function History() {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: idx * 0.05 }}
               >
-                <Link to={createPageUrl('LiveMatch') + `?id=${match.id}`}>
-                  <MatchCard match={match} />
-                </Link>
+                <MatchCard match={match} />
+                <PointLog match={match} />
               </motion.div>
             ))}
           </motion.div>

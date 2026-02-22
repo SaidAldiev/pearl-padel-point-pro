@@ -6,24 +6,14 @@ import { motion } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
 import { 
   ArrowLeft, 
-  Plus, 
-  Minus, 
   MapPin,
-  Users,
   Play,
-  UserPlus
+  UserPlus,
+  Trophy
 } from 'lucide-react';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { 
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { toast } from "sonner";
 
 export default function NewMatch() {
@@ -31,7 +21,8 @@ export default function NewMatch() {
   const urlParams = new URLSearchParams(window.location.search);
   const initialSport = urlParams.get('sport') || 'padel';
   const [sport, setSport] = useState(initialSport);
-  const [setsToWin, setSetsToWin] = useState(2);
+  const [mode, setMode] = useState('match'); // 'match' | 'tournament'
+  const [setsToWin, setSetsToWin] = useState(1);
   const [location, setLocation] = useState('');
   const [team1Name, setTeam1Name] = useState('');
   const [team2Name, setTeam2Name] = useState('');
@@ -53,8 +44,18 @@ export default function NewMatch() {
     { value: 'basketball_3x3', label: 'Basketball', emoji: '🏀' },
   ];
 
+  // Build player refs: match saved Player by name, snapshot id + name_at_time
+  const buildPlayerRefs = (nameList) => {
+    return nameList.map(name => {
+      const found = players.find(p => p.name.toLowerCase() === name.toLowerCase());
+      return {
+        player_id: found?.id || null,
+        name_at_time: name
+      };
+    });
+  };
+
   const handleCreateMatch = async () => {
-    // Validate at least one player per team
     const t1Players = team1Players.filter(p => p.trim());
     const t2Players = team2Players.filter(p => p.trim());
 
@@ -63,9 +64,8 @@ export default function NewMatch() {
       return;
     }
 
-    // Check for duplicates
     const allSelected = [...t1Players, ...t2Players];
-    const uniquePlayers = new Set(allSelected);
+    const uniquePlayers = new Set(allSelected.map(p => p.toLowerCase()));
     if (allSelected.length !== uniquePlayers.size) {
       toast.error('A player cannot be on both teams');
       return;
@@ -81,6 +81,9 @@ export default function NewMatch() {
       team2_name: team2Name || t2Players.join(' & '),
       team1_players: t1Players,
       team2_players: t2Players,
+      // Immutable identity snapshots — never updated after creation
+      team1_player_refs: buildPlayerRefs(t1Players),
+      team2_player_refs: buildPlayerRefs(t2Players),
       status: 'live',
       team1_sets: 0,
       team2_sets: 0,
@@ -120,6 +123,34 @@ export default function NewMatch() {
         </div>
 
         <div className="space-y-6">
+          {/* Mode Selection */}
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
+            <div className="grid grid-cols-2 gap-3">
+              <motion.button
+                onClick={() => setMode('match')}
+                whileTap={{ scale: 0.95 }}
+                className={`p-4 rounded-2xl border-2 transition-all text-left ${
+                  mode === 'match'
+                    ? 'border-lime-400 bg-lime-400/10'
+                    : 'border-slate-700 bg-slate-800/50 hover:border-slate-600'
+                }`}
+              >
+                <Play className="w-6 h-6 mb-2 text-lime-300" />
+                <p className="font-semibold">Single Match</p>
+                <p className="text-xs text-slate-400 mt-0.5">2 teams, one game</p>
+              </motion.button>
+              <motion.button
+                onClick={() => navigate(createPageUrl('NewTournament') + `?sport=${sport}`)}
+                whileTap={{ scale: 0.95 }}
+                className="p-4 rounded-2xl border-2 border-slate-700 bg-slate-800/50 hover:border-slate-600 transition-all text-left"
+              >
+                <Trophy className="w-6 h-6 mb-2 text-yellow-400" />
+                <p className="font-semibold">Tournament</p>
+                <p className="text-xs text-slate-400 mt-0.5">Multiple players, auto schedule</p>
+              </motion.button>
+            </div>
+          </motion.div>
+
           {/* Sport Selection */}
           {!sportLocked && (
             <motion.div
@@ -166,24 +197,24 @@ export default function NewMatch() {
             transition={{ delay: 0.1 }}
           >
             <Label className="text-slate-300 mb-3 block">Sets to Win</Label>
-            <div className="flex items-center gap-4 bg-slate-800/50 rounded-2xl p-4 border border-slate-700/50">
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => setSetsToWin(Math.max(1, setsToWin - 1))}
-                className="border-slate-600"
-              >
-                <Minus className="w-4 h-4" />
-              </Button>
-              <span className="text-3xl font-bold flex-1 text-center">{setsToWin}</span>
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => setSetsToWin(Math.min(5, setsToWin + 1))}
-                className="border-slate-600"
-              >
-                <Plus className="w-4 h-4" />
-              </Button>
+            <div className="grid grid-cols-3 gap-3">
+              {[1, 2, 3].map(n => (
+                <motion.button
+                  key={n}
+                  onClick={() => setSetsToWin(n)}
+                  whileTap={{ scale: 0.95 }}
+                  className={`py-4 rounded-2xl border-2 transition-all font-bold text-xl ${
+                    setsToWin === n
+                      ? 'border-lime-400 bg-lime-400/10 text-lime-300'
+                      : 'border-slate-700 bg-slate-800/50 text-slate-300 hover:border-slate-600'
+                  }`}
+                >
+                  {n}
+                  <p className="text-xs font-normal text-slate-500 mt-0.5">
+                    {n === 1 ? 'Best of 1' : n === 2 ? 'Best of 3' : 'Best of 5'}
+                  </p>
+                </motion.button>
+              ))}
             </div>
           </motion.div>
 
@@ -222,34 +253,23 @@ export default function NewMatch() {
               placeholder="Team name (optional)"
               className="mb-3 bg-slate-900/50 border-slate-700/50 text-white placeholder:text-slate-500 rounded-xl"
             />
+            <datalist id="players-list-t1">
+              {players.map(p => <option key={p.id} value={p.name} />)}
+            </datalist>
             <div className="space-y-2">
               {team1Players.map((player, idx) => (
-                <Select
+                <Input
                   key={idx}
                   value={player}
-                  onValueChange={(value) => {
+                  onChange={(e) => {
                     const newPlayers = [...team1Players];
-                    newPlayers[idx] = value;
+                    newPlayers[idx] = e.target.value;
                     setTeam1Players(newPlayers);
                   }}
-                >
-                  <SelectTrigger className="bg-slate-900/50 border-slate-700/50 text-white rounded-xl">
-                    <SelectValue placeholder={`Select Player ${idx + 1}`} />
-                  </SelectTrigger>
-                  <SelectContent className="bg-slate-800 border-slate-700">
-                    {players
-                      .filter(p => !team1Players.includes(p.name) && !team2Players.includes(p.name) || p.name === player)
-                      .map(p => (
-                        <SelectItem 
-                          key={p.id} 
-                          value={p.name}
-                          className="text-white hover:bg-slate-700"
-                        >
-                          {p.name}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
+                  list="players-list-t1"
+                  placeholder={`Player ${idx + 1} name`}
+                  className="bg-slate-900/50 border-slate-700/50 text-white placeholder:text-slate-500 rounded-xl"
+                />
               ))}
             </div>
           </motion.div>
@@ -271,34 +291,23 @@ export default function NewMatch() {
               placeholder="Team name (optional)"
               className="mb-3 bg-slate-900/50 border-slate-700/50 text-white placeholder:text-slate-500 rounded-xl"
             />
+            <datalist id="players-list-t2">
+              {players.map(p => <option key={p.id} value={p.name} />)}
+            </datalist>
             <div className="space-y-2">
               {team2Players.map((player, idx) => (
-                <Select
+                <Input
                   key={idx}
                   value={player}
-                  onValueChange={(value) => {
+                  onChange={(e) => {
                     const newPlayers = [...team2Players];
-                    newPlayers[idx] = value;
+                    newPlayers[idx] = e.target.value;
                     setTeam2Players(newPlayers);
                   }}
-                >
-                  <SelectTrigger className="bg-slate-900/50 border-slate-700/50 text-white rounded-xl">
-                    <SelectValue placeholder={`Select Player ${idx + 1}`} />
-                  </SelectTrigger>
-                  <SelectContent className="bg-slate-800 border-slate-700">
-                    {players
-                      .filter(p => !team1Players.includes(p.name) && !team2Players.includes(p.name) || p.name === player)
-                      .map(p => (
-                        <SelectItem 
-                          key={p.id} 
-                          value={p.name}
-                          className="text-white hover:bg-slate-700"
-                        >
-                          {p.name}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
+                  list="players-list-t2"
+                  placeholder={`Player ${idx + 1} name`}
+                  className="bg-slate-900/50 border-slate-700/50 text-white placeholder:text-slate-500 rounded-xl"
+                />
               ))}
             </div>
           </motion.div>

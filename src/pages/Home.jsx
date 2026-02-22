@@ -1,23 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { base44 } from '@/api/base44Client';
 import { useQuery } from '@tanstack/react-query';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { Link, useNavigate } from 'react-router-dom';
 import { createPageUrl } from '@/utils';
 import { 
-  Plus, 
-  History, 
-  Trophy, 
-  BarChart3, 
-  Zap,
-  ChevronRight,
-  Users,
-  UserPlus,
-  LogIn,
-  Play,
-  TrendingUp,
-  Calendar
-} from 'lucide-react';
+        Plus, 
+        History, 
+        Trophy, 
+        BarChart3, 
+        ChevronRight,
+        UserPlus,
+        LogIn,
+        TrendingUp,
+        Calendar
+      } from 'lucide-react';
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import MatchCard from '@/components/match/MatchCard';
@@ -45,10 +42,7 @@ export default function Home() {
     queryFn: () => base44.entities.Match.filter({ sport: selectedSport, status: 'completed' }, '-created_date', 3),
   });
 
-  const { data: liveMatches } = useQuery({
-    queryKey: ['liveMatches', selectedSport],
-    queryFn: () => base44.entities.Match.filter({ status: 'live', sport: selectedSport }),
-  });
+
 
   const { data: userMatches } = useQuery({
     queryKey: ['userMatches', selectedSport],
@@ -165,32 +159,27 @@ export default function Home() {
           <span className="text-slate-600 text-sm">Ad Space</span>
         </motion.div>
 
-        {/* Live Match Alert */}
-        <AnimatePresence>
-          {liveMatches?.length > 0 && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="mb-6"
-            >
-              <Link to={createPageUrl('LiveMatch') + `?id=${liveMatches[0].id}`}>
-                <div className="bg-gradient-to-r from-lime-400/20 to-emerald-400/20 border border-lime-400/40 rounded-2xl p-4 flex items-center gap-4">
-                  <div className="w-12 h-12 bg-lime-400/20 rounded-xl flex items-center justify-center">
-                    <Zap className="w-6 h-6 text-lime-300 animate-pulse" />
-                  </div>
-                  <div className="flex-1">
-                    <p className="font-semibold text-lime-300">Live Match</p>
-                    <p className="text-sm text-slate-400">
-                      {liveMatches[0].team1_name || 'Team 1'} vs {liveMatches[0].team2_name || 'Team 2'}
-                    </p>
-                  </div>
-                  <ChevronRight className="w-5 h-5 text-lime-300" />
-                </div>
-              </Link>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {/* New Match CTA */}
+        <motion.div
+          initial={{ opacity: 0, scale: 0.95 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ delay: 0.05 }}
+          className="mb-6"
+        >
+          <button
+            onClick={() => navigate(createPageUrl('NewMatch') + `?sport=${selectedSport}`)}
+            className="w-full bg-gradient-to-r from-lime-400/20 to-emerald-400/20 border border-lime-400/30 hover:border-lime-400/60 rounded-2xl p-4 flex items-center gap-4 transition-all duration-200 hover:from-lime-400/30 hover:to-emerald-400/30"
+          >
+            <div className="w-12 h-12 bg-gradient-to-br from-lime-400 to-emerald-500 rounded-xl flex items-center justify-center shadow-lg shadow-lime-400/20">
+              <Plus className="w-7 h-7 text-slate-900" />
+            </div>
+            <div className="flex-1 text-left">
+              <p className="font-semibold text-lime-300">Start New Game</p>
+              <p className="text-sm text-slate-400">{currentSport?.emoji} {currentSport?.label}</p>
+            </div>
+            <ChevronRight className="w-5 h-5 text-lime-300" />
+          </button>
+        </motion.div>
 
         {/* Quick Stats */}
         {user && stats.totalGames > 0 && (
@@ -246,20 +235,7 @@ export default function Home() {
           <span className="text-slate-600 text-sm">Ad Space</span>
         </div>
 
-        {/* New Match Button */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2 }}
-          className="fixed bottom-20 right-4 z-40"
-        >
-          <Button
-            onClick={() => navigate(createPageUrl('NewMatch') + `?sport=${selectedSport}`)}
-            className="h-16 w-16 rounded-full bg-gradient-to-r from-lime-400 to-emerald-500 hover:from-lime-300 hover:to-emerald-400 shadow-lg shadow-lime-400/30"
-          >
-            <Plus className="w-8 h-8 text-slate-900" />
-          </Button>
-        </motion.div>
+
 
       </div>
     </div>

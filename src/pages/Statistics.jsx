@@ -30,52 +30,72 @@ export default function Statistics() {
     queryFn: () => base44.entities.Match.filter({ status: 'completed' }),
   });
 
+  const { data: playerProfile } = useQuery({
+    queryKey: ['myPlayerProfile', user?.email],
+    queryFn: () => base44.entities.Player.filter({ email: user.email }),
+    enabled: !!user?.email,
+    select: (res) => res?.[0] || null,
+  });
+
   // Calculate user stats
   const calculateStats = () => {
     if (!matches || !user) return null;
 
     let wins = 0;
     let losses = 0;
-    let totalPointsScored = 0;
-    let totalPointsConceded = 0;
+    let gamePointsWon = 0;
+    let gamePointsConceded = 0;
+
+    // Identity checks: prefer player_id match, fallback to name/email string
+    const myPlayerId = playerProfile?.id;
+    const userIdentifiers = [
+      user.email?.toLowerCase(),
+      user.full_name?.toLowerCase(),
+    ].filter(Boolean);
+
+    const teamContainsMe = (refs, nameFallback) => {
+      // Primary: check player_id in refs
+      if (myPlayerId && refs?.some(r => r.player_id === myPlayerId)) return true;
+      // Fallback: name string matching (for older matches without refs)
+      return (nameFallback || []).some(n =>
+        userIdentifiers.some(id => n.toLowerCase().includes(id))
+      );
+    };
 
     matches.forEach(match => {
-      const isTeam1 = match.team1_players?.some(p => 
-        p.toLowerCase().includes(user.email?.toLowerCase()) ||
-        p.toLowerCase().includes(user.nickname?.toLowerCase()) ||
-        p.toLowerCase().includes(user.full_name?.toLowerCase())
-      );
-      const isTeam2 = match.team2_players?.some(p => 
-        p.toLowerCase().includes(user.email?.toLowerCase()) ||
-        p.toLowerCase().includes(user.nickname?.toLowerCase()) ||
-        p.toLowerCase().includes(user.full_name?.toLowerCase())
-      );
+      const isTeam1 = teamContainsMe(match.team1_player_refs, match.team1_players);
+      const isTeam2 = teamContainsMe(match.team2_player_refs, match.team2_players);
+      if (!isTeam1 && !isTeam2) return;
 
       if (isTeam1) {
         if (match.winner === 'team1') wins++;
         else if (match.winner === 'team2') losses++;
-        totalPointsScored += match.total_points_team1 || 0;
-        totalPointsConceded += match.total_points_team2 || 0;
-      } else if (isTeam2) {
+      } else {
         if (match.winner === 'team2') wins++;
         else if (match.winner === 'team1') losses++;
-        totalPointsScored += match.total_points_team2 || 0;
-        totalPointsConceded += match.total_points_team1 || 0;
+      }
+
+      if (match.point_log?.length) {
+        match.point_log.forEach(entry => {
+          const myTeam = isTeam1 ? 'team1' : 'team2';
+          if (entry.team === myTeam) gamePointsWon++;
+          else gamePointsConceded++;
+        });
+      } else {
+        if (isTeam1) {
+          gamePointsWon += match.total_points_team1 || 0;
+          gamePointsConceded += match.total_points_team2 || 0;
+        } else {
+          gamePointsWon += match.total_points_team2 || 0;
+          gamePointsConceded += match.total_points_team1 || 0;
+        }
       }
     });
 
     const totalMatches = wins + losses;
     const winRate = totalMatches > 0 ? Math.round((wins / totalMatches) * 100) : 0;
 
-    return {
-      wins,
-      losses,
-      totalMatches,
-      winRate,
-      totalPointsScored,
-      totalPointsConceded,
-      pointDifferential: totalPointsScored - totalPointsConceded
-    };
+    return { wins, losses, totalMatches, winRate, gamePointsWon, gamePointsConceded, pointDifferential: gamePointsWon - gamePointsConceded };
   };
 
   const stats = calculateStats();
@@ -147,13 +167,13 @@ export default function Statistics() {
                 <Zap className="w-5 h-5 text-yellow-400" />
                 Points Breakdown
               </h3>
-              <div className="grid grid-cols-3 gap-4 text-center">
+              <div className="grid grid-cols-3 gap-4 text-center mb-4">
                 <div>
-                  <p className="text-2xl font-bold text-emerald-300">{stats.totalPointsScored}</p>
-                  <p className="text-xs text-slate-500">Scored</p>
+                  <p className="text-2xl font-bold text-emerald-300">{stats.gamePointsWon}</p>
+                  <p className="text-xs text-slate-500">Won</p>
                 </div>
                 <div>
-                  <p className="text-2xl font-bold text-red-400">{stats.totalPointsConceded}</p>
+                  <p className="text-2xl font-bold text-red-400">{stats.gamePointsConceded}</p>
                   <p className="text-xs text-slate-500">Conceded</p>
                 </div>
                 <div>
@@ -163,6 +183,19 @@ export default function Statistics() {
                   <p className="text-xs text-slate-500">Differential</p>
                 </div>
               </div>
+              {stats.gamePointsWon + stats.gamePointsConceded > 0 && (
+                <div className="w-full bg-slate-700 rounded-full h-2 overflow-hidden">
+                  <div
+                    className="bg-gradient-to-r from-emerald-400 to-lime-400 h-2 rounded-full transition-all"
+                    style={{ width: `${Math.round((stats.gamePointsWon / (stats.gamePointsWon + stats.gamePointsConceded)) * 100)}%` }}
+                  />
+                </div>
+              )}
+              {stats.gamePointsWon + stats.gamePointsConceded > 0 && (
+                <p className="text-center text-xs text-slate-500 mt-1">
+                  {Math.round((stats.gamePointsWon / (stats.gamePointsWon + stats.gamePointsConceded)) * 100)}% game points win rate
+                </p>
+              )}
             </motion.div>
 
             {/* Performance Badge */}

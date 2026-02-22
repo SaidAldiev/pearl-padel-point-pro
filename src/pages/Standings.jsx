@@ -85,31 +85,44 @@ export default function Standings() {
     };
   }, [pullStartY, pullDistance]);
 
-  // Calculate leaderboard and detailed stats from matches
+  // Resolve a stable identity key + display name from a player ref or fallback name string
+  // Key is player_id when available (survives name changes), else lowercased name
+  const resolvePlayer = (ref, fallbackName) => {
+    if (ref?.player_id) return { key: `id:${ref.player_id}`, displayName: ref.name_at_time };
+    const name = ref?.name_at_time || fallbackName || '';
+    return { key: `name:${name.toLowerCase().trim()}`, displayName: name };
+  };
+
   const calculateLeaderboard = () => {
     if (!matches) return [];
 
     const playerStats = {};
+    const weekAgo = new Date();
+    weekAgo.setDate(weekAgo.getDate() - 7);
 
-    // Sort matches by date
-    const sortedMatches = [...matches].sort((a, b) => 
+    const sortedMatches = [...matches].sort((a, b) =>
       new Date(a.created_date) - new Date(b.created_date)
     );
 
     sortedMatches.forEach(match => {
-      const allPlayers = [
-        ...(match.team1_players || []).map(p => ({ name: p, team: 'team1' })),
-        ...(match.team2_players || []).map(p => ({ name: p, team: 'team2' }))
+      // Build unified player list using refs when available, fallback to name strings
+      const team1Entries = (match.team1_player_refs?.length ? match.team1_player_refs : (match.team1_players || []).map(n => ({ player_id: null, name_at_time: n })))
+        .map((ref, i) => resolvePlayer(ref, match.team1_players?.[i]));
+      const team2Entries = (match.team2_player_refs?.length ? match.team2_player_refs : (match.team2_players || []).map(n => ({ player_id: null, name_at_time: n })))
+        .map((ref, i) => resolvePlayer(ref, match.team2_players?.[i]));
+
+      const allEntries = [
+        ...team1Entries.map(e => ({ ...e, team: 'team1' })),
+        ...team2Entries.map(e => ({ ...e, team: 'team2' })),
       ];
 
-      allPlayers.forEach(({ name, team }) => {
-        if (!name) return;
-        
-        const key = name.toLowerCase().trim();
+      allEntries.forEach(({ key, displayName, team }) => {
+        if (!key || displayName === '') return;
+
         if (!playerStats[key]) {
           playerStats[key] = {
-            nickname: name,
-            full_name: name,
+            nickname: displayName,
+            full_name: displayName,
             matches_played: 0,
             matches_won: 0,
             total_points_scored: 0,
@@ -126,84 +139,62 @@ export default function Standings() {
         }
 
         const stats = playerStats[key];
+        // Always use the most recent display name (name_at_time of latest match)
+        stats.nickname = displayName;
+        stats.full_name = displayName;
         stats.matches_played += 1;
-        
+
         const won = match.winner === team;
         const draw = !match.winner;
-        
+
         stats.results.push(won ? 'W' : draw ? 'D' : 'L');
+
+        const matchDate = new Date(match.created_date);
 
         if (won) {
           stats.matches_won += 1;
           stats.tempWinStreak += 1;
           stats.tempUnbeatenStreak += 1;
-          
-          const scoreDiff = team === 'team1' 
-            ? match.team1_sets - match.team2_sets 
-            : match.team2_sets - match.team1_sets;
-          
-          if (!stats.biggestWin || scoreDiff > stats.biggestWin) {
-            stats.biggestWin = `${scoreDiff}-0`;
-          }
 
-          // Weekly stats (last 7 days)
-          const matchDate = new Date(match.created_date);
-          const weekAgo = new Date();
-          weekAgo.setDate(weekAgo.getDate() - 7);
-          if (matchDate >= weekAgo) {
-            stats.weeklyWins += 1;
-          }
+          const scoreDiff = team === 'team1'
+            ? match.team1_sets - match.team2_sets
+            : match.team2_sets - match.team1_sets;
+          if (!stats.biggestWin || scoreDiff > stats.biggestWin) stats.biggestWin = `${scoreDiff}-0`;
+          if (matchDate >= weekAgo) stats.weeklyWins += 1;
         } else if (!draw) {
           stats.tempWinStreak = 0;
           stats.tempUnbeatenStreak = 0;
-
-          const matchDate = new Date(match.created_date);
-          const weekAgo = new Date();
-          weekAgo.setDate(weekAgo.getDate() - 7);
-          if (matchDate >= weekAgo) {
-            stats.weeklyLosses += 1;
-          }
+          if (matchDate >= weekAgo) stats.weeklyLosses += 1;
         } else {
           stats.tempWinStreak = 0;
           stats.tempUnbeatenStreak += 1;
         }
 
-        if (stats.tempWinStreak > stats.longestWinStreak) {
-          stats.longestWinStreak = stats.tempWinStreak;
-        }
-        if (stats.tempUnbeatenStreak > stats.longestUnbeatenRun) {
-          stats.longestUnbeatenRun = stats.tempUnbeatenStreak;
-        }
+        if (stats.tempWinStreak > stats.longestWinStreak) stats.longestWinStreak = stats.tempWinStreak;
+        if (stats.tempUnbeatenStreak > stats.longestUnbeatenRun) stats.longestUnbeatenRun = stats.tempUnbeatenStreak;
 
-        if (team === 'team1') {
-          stats.total_points_scored += match.total_points_team1 || 0;
-        } else {
-          stats.total_points_scored += match.total_points_team2 || 0;
-        }
+        stats.total_points_scored += team === 'team1'
+          ? (match.total_points_team1 || 0)
+          : (match.total_points_team2 || 0);
       });
     });
 
-    // Calculate current streak
     Object.values(playerStats).forEach(stats => {
-      const results = stats.results;
       let currentStreak = 0;
-      for (let i = results.length - 1; i >= 0; i--) {
-        if (results[i] === 'W') currentStreak++;
-        else if (results[i] === 'L') currentStreak--;
+      for (let i = stats.results.length - 1; i >= 0; i--) {
+        if (stats.results[i] === 'W') currentStreak++;
+        else if (stats.results[i] === 'L') { currentStreak = -currentStreak; break; }
         else break;
       }
       stats.currentStreak = currentStreak;
     });
 
-    return Object.values(playerStats)
-      .sort((a, b) => {
-        if (b.matches_won !== a.matches_won) {
-          return b.matches_won - a.matches_won;
-        }
-        const aRate = a.matches_played > 0 ? a.matches_won / a.matches_played : 0;
-        const bRate = b.matches_played > 0 ? b.matches_won / b.matches_played : 0;
-        return bRate - aRate;
-      });
+    return Object.values(playerStats).sort((a, b) => {
+      if (b.matches_won !== a.matches_won) return b.matches_won - a.matches_won;
+      const aRate = a.matches_played > 0 ? a.matches_won / a.matches_played : 0;
+      const bRate = b.matches_played > 0 ? b.matches_won / b.matches_played : 0;
+      return bRate - aRate;
+    });
   };
 
   const leaderboard = calculateLeaderboard();
