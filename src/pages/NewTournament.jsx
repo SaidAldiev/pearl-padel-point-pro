@@ -31,9 +31,6 @@ function generateRoundRobin(teams) {
 
 export default function NewTournament() {
   const navigate = useNavigate();
-  const urlParams = new URLSearchParams(window.location.search);
-  const sport = urlParams.get('sport') || 'padel';
-
   const [mode, setMode] = useState('pool'); // 'pool' | 'manual'
   const [poolPlayers, setPoolPlayers] = useState(['', '', '', '']);
   const [teams, setTeams] = useState([
@@ -114,7 +111,7 @@ export default function NewTournament() {
     const createdIds = [];
     for (const { team1, team2 } of schedule) {
       const m = await base44.entities.Match.create({
-        sport,
+        sport: 'padel',
         sets_to_win: setsToWin,
         location,
         team1_name: team1.name || team1.players.join(' & '),

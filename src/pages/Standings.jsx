@@ -1,12 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react'; // already has useState
 import { base44 } from '@/api/base44Client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { createPageUrl } from '@/utils';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Trophy, Users, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Trophy, RefreshCw } from 'lucide-react';
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import LeaderboardRow from '@/components/standings/LeaderboardRow';
 import DetailedStats from '@/components/standings/DetailedStats';
@@ -14,10 +13,8 @@ import DetailedStats from '@/components/standings/DetailedStats';
 export default function Standings() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const urlParams = new URLSearchParams(window.location.search);
-  const initialSport = urlParams.get('sport') || 'all';
-  const [sportFilter, setSportFilter] = useState(initialSport);
   const [user, setUser] = useState(null);
+  const [matchTypeTab, setMatchTypeTab] = useState('doubles'); // 'doubles' | 'singles'
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [pullStartY, setPullStartY] = useState(0);
   const [pullDistance, setPullDistance] = useState(0);
@@ -27,14 +24,17 @@ export default function Standings() {
     base44.auth.me().then(setUser).catch(() => {});
   }, []);
 
+  const [activeGroupId, setActiveGroupId] = useState(null);
+
+  useEffect(() => {
+    base44.auth.me().then(u => setActiveGroupId(u?.activeGroupId || null)).catch(() => {});
+  }, []);
+
   const { data: matches, isLoading: matchesLoading, refetch } = useQuery({
-    queryKey: ['completedMatches', sportFilter],
-    queryFn: async () => {
-      if (sportFilter === 'all') {
-        return base44.entities.Match.filter({ status: 'completed' });
-      }
-      return base44.entities.Match.filter({ status: 'completed', sport: sportFilter });
-    },
+    queryKey: ['completedMatches', activeGroupId],
+    queryFn: () => activeGroupId
+      ? base44.entities.Match.filter({ status: 'completed', group_id: activeGroupId })
+      : base44.entities.Match.filter({ status: 'completed' }),
   });
 
   const handleRefresh = async () => {
@@ -93,14 +93,16 @@ export default function Standings() {
     return { key: `name:${name.toLowerCase().trim()}`, displayName: name };
   };
 
-  const calculateLeaderboard = () => {
+  const calculateLeaderboard = (matchTypeFilter) => {
     if (!matches) return [];
+    // Filter by match type; old matches without match_type default to 'doubles'
+    const filteredMatches = matches.filter(m => (m.match_type || 'doubles') === matchTypeFilter);
 
     const playerStats = {};
     const weekAgo = new Date();
     weekAgo.setDate(weekAgo.getDate() - 7);
 
-    const sortedMatches = [...matches].sort((a, b) =>
+    const sortedMatches = [...filteredMatches].sort((a, b) =>
       new Date(a.created_date) - new Date(b.created_date)
     );
 
@@ -197,7 +199,7 @@ export default function Standings() {
     });
   };
 
-  const leaderboard = calculateLeaderboard();
+  const leaderboard = calculateLeaderboard(matchTypeTab);
 
   // Get current user's detailed stats
   const userStats = user ? leaderboard.find(p => 
@@ -228,7 +230,7 @@ export default function Standings() {
       
       <div className="max-w-lg mx-auto px-4 py-6 pb-24" style={{ paddingTop: 'calc(1.5rem + env(safe-area-inset-top))' }}>
         {/* Header */}
-        <div className="flex items-center gap-4 mb-6">
+        <div className="flex items-center gap-4 mb-4">
           <Button 
             variant="ghost" 
             size="icon"
@@ -249,16 +251,21 @@ export default function Standings() {
           </Button>
         </div>
 
-        {/* Filters */}
-        <div className="mb-6">
-          <Tabs value={sportFilter} onValueChange={setSportFilter}>
-            <TabsList className="bg-slate-800/50 border border-slate-700/50 p-1 w-full">
-              <TabsTrigger value="all" className="flex-1 data-[state=active]:bg-slate-700">All</TabsTrigger>
-              <TabsTrigger value="padel" className="flex-1 data-[state=active]:bg-slate-700">🎾 Padel</TabsTrigger>
-              <TabsTrigger value="mini_football" className="flex-1 data-[state=active]:bg-slate-700">⚽</TabsTrigger>
-              <TabsTrigger value="basketball_3x3" className="flex-1 data-[state=active]:bg-slate-700">🏀</TabsTrigger>
-            </TabsList>
-          </Tabs>
+        {/* Match type tabs */}
+        <div className="flex gap-2 mb-6">
+          {['doubles', 'singles'].map(t => (
+            <button
+              key={t}
+              onClick={() => setMatchTypeTab(t)}
+              className={`px-5 py-2 rounded-full text-sm font-medium transition-all capitalize ${
+                matchTypeTab === t
+                  ? 'bg-lime-400 text-slate-900'
+                  : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
+              }`}
+            >
+              {t.charAt(0).toUpperCase() + t.slice(1)}
+            </button>
+          ))}
         </div>
 
         {/* Your Detailed Stats */}

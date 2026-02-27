@@ -41,10 +41,8 @@ export default function Layout({ children, currentPageName }) {
     }
   }, [location.pathname]);
 
-  // Hide nav on certain pages
   const hideNav = false;
 
-  // Page transition variants
   const pageVariants = {
     initial: { opacity: 0, x: 20 },
     animate: { opacity: 1, x: 0 },
@@ -79,23 +77,18 @@ export default function Layout({ children, currentPageName }) {
                     to={createPageUrl(item.page)}
                     className={cn(
                       "flex flex-col items-center gap-1 px-4 py-2 rounded-xl transition-all",
-                      active 
-                        ? "text-lime-400" 
-                        : "text-slate-400 hover:text-lime-300"
+                      active ? "text-lime-400" : "text-slate-400 hover:text-lime-300"
                     )}
                   >
-                    <item.icon className={cn(
-                      "w-6 h-6 transition-transform",
-                      active && "scale-110"
-                    )} />
+                    <item.icon className={cn("w-6 h-6 transition-transform", active && "scale-110")} />
                     <span className="text-[10px] font-medium">{item.label}</span>
                   </Link>
                 );
               })}
-              </div>
-              </div>
-              </nav>
-              )}
+            </div>
+          </div>
+        </nav>
+      )}
     </div>
   );
 }

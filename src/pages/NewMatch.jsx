@@ -4,86 +4,177 @@ import { useNavigate, Link } from 'react-router-dom';
 import { createPageUrl } from '@/utils';
 import { motion } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
-import { 
-  ArrowLeft, 
-  MapPin,
-  Play,
-  UserPlus,
-  Trophy
-} from 'lucide-react';
+import { ArrowLeft, MapPin, Play, Trophy, Users, User, AlertCircle } from 'lucide-react';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
+import PlayerSelector from '@/components/match/PlayerSelector';
 
 export default function NewMatch() {
   const navigate = useNavigate();
-  const urlParams = new URLSearchParams(window.location.search);
-  const initialSport = urlParams.get('sport') || 'padel';
-  const [sport, setSport] = useState(initialSport);
-  const [mode, setMode] = useState('match'); // 'match' | 'tournament'
+  const [user, setUser] = useState(null);
+  const [matchType, setMatchType] = useState('doubles');
   const [setsToWin, setSetsToWin] = useState(1);
   const [location, setLocation] = useState('');
-  const [team1Name, setTeam1Name] = useState('');
-  const [team2Name, setTeam2Name] = useState('');
-  const [team1Players, setTeam1Players] = useState(['', '']);
-  const [team2Players, setTeam2Players] = useState(['', '']);
   const [isCreating, setIsCreating] = useState(false);
-  
-  // Lock sport selection if passed from Home
-  const sportLocked = !!urlParams.get('sport');
+  const [validationError, setValidationError] = useState('');
 
-  const { data: players = [] } = useQuery({
-    queryKey: ['players'],
-    queryFn: () => base44.entities.Player.list('name'),
+  // Slots: null = empty
+  const slotCount = matchType === 'doubles' ? 2 : 1;
+  const [teamA, setTeamA] = useState([null, null]);
+  const [teamB, setTeamB] = useState([null, null]);
+  // activeSlot: which slot the next tap will fill
+  const [activeSlot, setActiveSlot] = useState({ team: 'A', index: 0 });
+
+  useEffect(() => {
+    base44.auth.me().then(setUser).catch(() => {});
+  }, []);
+
+  // Reset slots when match type changes
+  useEffect(() => {
+    setTeamA(Array(slotCount).fill(null));
+    setTeamB(Array(slotCount).fill(null));
+    setActiveSlot({ team: 'A', index: 0 });
+    setValidationError('');
+  }, [matchType]);
+
+  // Fetch active group and its member players
+  const { data: userData } = useQuery({
+    queryKey: ['currentUser'],
+    queryFn: () => base44.auth.me(),
   });
 
-  const sportOptions = [
-    { value: 'padel', label: 'Padel', emoji: '🎾' },
-    { value: 'mini_football', label: 'Football', emoji: '⚽' },
-    { value: 'basketball_3x3', label: 'Basketball', emoji: '🏀' },
+  const activeGroupId = userData?.activeGroupId;
+
+  const { data: group } = useQuery({
+    queryKey: ['group', activeGroupId],
+    queryFn: () => base44.entities.Group.get(activeGroupId),
+    enabled: !!activeGroupId,
+  });
+
+  const memberIds = group?.members || [];
+
+  const { data: allPlayers = [] } = useQuery({
+    queryKey: ['players'],
+    queryFn: () => base44.entities.Player.filter({ status: 'active' }, 'name'),
+  });
+
+  // Only show players that belong to the active group
+  const groupPlayers = activeGroupId
+    ? allPlayers.filter(p => memberIds.includes(p.id))
+    : allPlayers;
+
+  // IDs of all currently selected players
+  const selectedIds = [
+    ...teamA.filter(Boolean).map(p => p.id),
+    ...teamB.filter(Boolean).map(p => p.id),
   ];
 
-  // Build player refs: match saved Player by name, snapshot id + name_at_time
-  const buildPlayerRefs = (nameList) => {
-    return nameList.map(name => {
-      const found = players.find(p => p.name.toLowerCase() === name.toLowerCase());
-      return {
-        player_id: found?.id || null,
-        name_at_time: name
-      };
-    });
+  const requiredPlayers = slotCount * 2;
+  const hasEnoughPlayers = groupPlayers.length >= requiredPlayers;
+
+  const handleSelectPlayer = (player, slot) => {
+    if (!slot) return;
+    // Duplicate check
+    if (selectedIds.includes(player.id)) {
+      toast.error('A player cannot be added twice in the same match.');
+      return;
+    }
+    setValidationError('');
+
+    if (slot.team === 'A') {
+      const next = [...teamA];
+      next[slot.index] = player;
+      setTeamA(next);
+    } else {
+      const next = [...teamB];
+      next[slot.index] = player;
+      setTeamB(next);
+    }
+
+    // Auto-advance to next empty slot
+    const nextSlot = findNextEmptySlot(slot, teamA, teamB, slotCount, player, slot.team);
+    setActiveSlot(nextSlot);
+  };
+
+  const findNextEmptySlot = (justFilled, currentA, currentB, count, filledPlayer, filledTeam) => {
+    // Build updated teams to search
+    const newA = [...currentA];
+    const newB = [...currentB];
+    if (filledTeam === 'A') newA[justFilled.index] = filledPlayer;
+    else newB[justFilled.index] = filledPlayer;
+
+    for (let i = 0; i < count; i++) {
+      if (!newA[i]) return { team: 'A', index: i };
+    }
+    for (let i = 0; i < count; i++) {
+      if (!newB[i]) return { team: 'B', index: i };
+    }
+    return null; // all filled
+  };
+
+  const handleSlotClick = (slot) => {
+    setActiveSlot(slot);
+    // Clear that slot so user can reassign
+    if (slot.team === 'A' && teamA[slot.index]) {
+      const next = [...teamA];
+      next[slot.index] = null;
+      setTeamA(next);
+    } else if (slot.team === 'B' && teamB[slot.index]) {
+      const next = [...teamB];
+      next[slot.index] = null;
+      setTeamB(next);
+    }
+  };
+
+  const validate = () => {
+    const filledA = teamA.slice(0, slotCount).filter(Boolean);
+    const filledB = teamB.slice(0, slotCount).filter(Boolean);
+
+    if (filledA.length < slotCount || filledB.length < slotCount) {
+      return `Please select all ${requiredPlayers} players before starting.`;
+    }
+
+    const allIds = [...filledA, ...filledB].map(p => p.id);
+    if (new Set(allIds).size !== allIds.length) {
+      return 'A player cannot be added twice in the same match.';
+    }
+
+    if (activeGroupId) {
+      const allInGroup = allIds.every(id => memberIds.includes(id));
+      if (!allInGroup) return 'All players must belong to the active group.';
+    }
+
+    return null;
   };
 
   const handleCreateMatch = async () => {
-    const t1Players = team1Players.filter(p => p.trim());
-    const t2Players = team2Players.filter(p => p.trim());
-
-    if (t1Players.length === 0 || t2Players.length === 0) {
-      toast.error('Please select at least one player per team');
+    const error = validate();
+    if (error) {
+      setValidationError(error);
       return;
     }
-
-    const allSelected = [...t1Players, ...t2Players];
-    const uniquePlayers = new Set(allSelected.map(p => p.toLowerCase()));
-    if (allSelected.length !== uniquePlayers.size) {
-      toast.error('A player cannot be on both teams');
-      return;
-    }
-
     setIsCreating(true);
 
+    const filledA = teamA.slice(0, slotCount).filter(Boolean);
+    const filledB = teamB.slice(0, slotCount).filter(Boolean);
+
+    const teamANames = filledA.map(p => p.name);
+    const teamBNames = filledB.map(p => p.name);
+
     const matchData = {
-      sport,
+      sport: 'padel',
+      match_type: matchType,
       sets_to_win: setsToWin,
       location,
-      team1_name: team1Name || t1Players.join(' & '),
-      team2_name: team2Name || t2Players.join(' & '),
-      team1_players: t1Players,
-      team2_players: t2Players,
-      // Immutable identity snapshots — never updated after creation
-      team1_player_refs: buildPlayerRefs(t1Players),
-      team2_player_refs: buildPlayerRefs(t2Players),
+      group_id: activeGroupId || null,
+      team1_name: teamANames.join(' & '),
+      team2_name: teamBNames.join(' & '),
+      team1_players: teamANames,
+      team2_players: teamBNames,
+      team1_player_refs: filledA.map(p => ({ player_id: p.id, name_at_time: p.name })),
+      team2_player_refs: filledB.map(p => ({ player_id: p.id, name_at_time: p.name })),
       status: 'live',
       team1_sets: 0,
       team2_sets: 0,
@@ -93,7 +184,7 @@ export default function NewMatch() {
       team2_points: '0',
       total_points_team1: 0,
       total_points_team2: 0,
-      set_history: []
+      set_history: [],
     };
 
     const newMatch = await base44.entities.Match.create(matchData);
@@ -102,45 +193,32 @@ export default function NewMatch() {
   };
 
   return (
-    <motion.div 
+    <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.3 }}
       className="min-h-screen bg-gradient-to-br from-emerald-950 via-slate-900 to-lime-950 text-white"
     >
-      <div className="max-w-lg mx-auto px-4 py-6 pb-24">
+      <div className="max-w-lg mx-auto px-4 py-6 pb-28" style={{ paddingTop: 'calc(1.5rem + env(safe-area-inset-top))' }}>
         {/* Header */}
         <div className="flex items-center gap-4 mb-8">
-          <Button 
-            variant="ghost" 
-            size="icon"
-            onClick={() => navigate(-1)}
-            className="text-slate-400 hover:text-white"
-          >
+          <Button variant="ghost" size="icon" onClick={() => navigate(-1)} className="text-slate-400 hover:text-white">
             <ArrowLeft className="w-5 h-5" />
           </Button>
           <h1 className="text-2xl font-bold">New Match</h1>
         </div>
 
         <div className="space-y-6">
-          {/* Mode Selection */}
+          {/* Mode: Tournament shortcut */}
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
             <div className="grid grid-cols-2 gap-3">
-              <motion.button
-                onClick={() => setMode('match')}
-                whileTap={{ scale: 0.95 }}
-                className={`p-4 rounded-2xl border-2 transition-all text-left ${
-                  mode === 'match'
-                    ? 'border-lime-400 bg-lime-400/10'
-                    : 'border-slate-700 bg-slate-800/50 hover:border-slate-600'
-                }`}
-              >
+              <div className="p-4 rounded-2xl border-2 border-lime-400 bg-lime-400/10 text-left">
                 <Play className="w-6 h-6 mb-2 text-lime-300" />
                 <p className="font-semibold">Single Match</p>
                 <p className="text-xs text-slate-400 mt-0.5">2 teams, one game</p>
-              </motion.button>
+              </div>
               <motion.button
-                onClick={() => navigate(createPageUrl('NewTournament') + `?sport=${sport}`)}
+                onClick={() => navigate(createPageUrl('NewTournament'))}
                 whileTap={{ scale: 0.95 }}
                 className="p-4 rounded-2xl border-2 border-slate-700 bg-slate-800/50 hover:border-slate-600 transition-all text-left"
               >
@@ -151,51 +229,34 @@ export default function NewMatch() {
             </div>
           </motion.div>
 
-          {/* Sport Selection */}
-          {!sportLocked && (
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-            >
-              <Label className="text-slate-300 mb-3 block">Sport</Label>
-              <div className="grid grid-cols-3 gap-3">
-                {sportOptions.map(option => (
-                  <motion.button
-                    key={option.value}
-                    onClick={() => setSport(option.value)}
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    className={`p-4 rounded-2xl border-2 transition-all shadow-lg ${
-                      sport === option.value 
-                        ? 'border-lime-400 bg-lime-400/10' 
-                        : 'border-slate-700 bg-slate-800/50 hover:border-slate-600'
-                    }`}
-                  >
-                    <div className="text-3xl mb-2">{option.emoji}</div>
-                    <div className="text-sm font-medium">{option.label}</div>
-                  </motion.button>
-                ))}
-              </div>
-            </motion.div>
-          )}
-          
-          {sportLocked && (
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="bg-slate-800/50 rounded-2xl p-4 border border-slate-700/50 flex items-center justify-center"
-            >
-              <span className="text-3xl mr-3">{sportOptions.find(s => s.value === sport)?.emoji}</span>
-              <span className="text-lg font-semibold">{sportOptions.find(s => s.value === sport)?.label}</span>
-            </motion.div>
-          )}
+          {/* Match Type */}
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }}>
+            <Label className="text-slate-300 mb-3 block">Match Type</Label>
+            <div className="grid grid-cols-2 gap-3">
+              {[
+                { value: 'doubles', label: 'Doubles', sub: '2v2', Icon: Users },
+                { value: 'singles', label: 'Singles', sub: '1v1', Icon: User },
+              ].map(({ value, label, sub, Icon }) => (
+                <motion.button
+                  key={value}
+                  onClick={() => setMatchType(value)}
+                  whileTap={{ scale: 0.95 }}
+                  className={`p-4 rounded-2xl border-2 transition-all text-left ${
+                    matchType === value
+                      ? 'border-lime-400 bg-lime-400/10'
+                      : 'border-slate-700 bg-slate-800/50 hover:border-slate-600'
+                  }`}
+                >
+                  <Icon className={`w-6 h-6 mb-2 ${matchType === value ? 'text-lime-300' : 'text-slate-400'}`} />
+                  <p className="font-semibold">{label}</p>
+                  <p className="text-xs text-slate-400 mt-0.5">{sub}</p>
+                </motion.button>
+              ))}
+            </div>
+          </motion.div>
 
           {/* Sets to Win */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-          >
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
             <Label className="text-slate-300 mb-3 block">Sets to Win</Label>
             <div className="grid grid-cols-3 gap-3">
               {[1, 2, 3].map(n => (
@@ -219,126 +280,71 @@ export default function NewMatch() {
           </motion.div>
 
           {/* Location */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.15 }}
-          >
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }}>
             <Label className="text-slate-300 mb-3 block">Location (optional)</Label>
             <div className="relative">
               <MapPin className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500" />
               <Input
                 value={location}
-                onChange={(e) => setLocation(e.target.value)}
+                onChange={e => setLocation(e.target.value)}
                 placeholder="e.g., Central Padel Club"
                 className="pl-12 h-14 bg-slate-800/50 border-slate-700/50 text-white placeholder:text-slate-500 rounded-2xl"
               />
             </div>
           </motion.div>
 
-          {/* Team 1 */}
+          {/* Player Selection */}
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.2 }}
-            className="bg-emerald-500/10 border border-emerald-400/30 rounded-2xl p-5"
+            className="bg-slate-800/40 border border-slate-700/50 rounded-2xl p-4"
           >
-            <div className="flex items-center gap-2 mb-4">
-              <div className="w-3 h-3 bg-emerald-400 rounded-full" />
-              <Label className="text-emerald-300 font-semibold">Team 1</Label>
-            </div>
-            <Input
-              value={team1Name}
-              onChange={(e) => setTeam1Name(e.target.value)}
-              placeholder="Team name (optional)"
-              className="mb-3 bg-slate-900/50 border-slate-700/50 text-white placeholder:text-slate-500 rounded-xl"
-            />
-            <datalist id="players-list-t1">
-              {players.map(p => <option key={p.id} value={p.name} />)}
-            </datalist>
-            <div className="space-y-2">
-              {team1Players.map((player, idx) => (
-                <Input
-                  key={idx}
-                  value={player}
-                  onChange={(e) => {
-                    const newPlayers = [...team1Players];
-                    newPlayers[idx] = e.target.value;
-                    setTeam1Players(newPlayers);
-                  }}
-                  list="players-list-t1"
-                  placeholder={`Player ${idx + 1} name`}
-                  className="bg-slate-900/50 border-slate-700/50 text-white placeholder:text-slate-500 rounded-xl"
-                />
-              ))}
-            </div>
+            <Label className="text-slate-300 mb-4 block font-semibold">Select Players</Label>
+
+            {!hasEnoughPlayers ? (
+              <div className="flex items-start gap-3 bg-amber-500/10 border border-amber-500/30 rounded-xl p-4">
+                <AlertCircle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                <p className="text-sm text-amber-300">
+                  Not enough players in this group to create a {matchType} match.
+                  You need at least {requiredPlayers} players.{' '}
+                  <Link to={createPageUrl('Players')} className="underline text-amber-200">
+                    Add players →
+                  </Link>
+                </p>
+              </div>
+            ) : (
+              <PlayerSelector
+                players={groupPlayers}
+                selectedIds={selectedIds}
+                activeSlot={activeSlot}
+                teamA={teamA.slice(0, slotCount)}
+                teamB={teamB.slice(0, slotCount)}
+                onSelect={handleSelectPlayer}
+                onSlotClick={handleSlotClick}
+                matchType={matchType}
+              />
+            )}
           </motion.div>
 
-          {/* Team 2 */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.25 }}
-            className="bg-lime-400/10 border border-lime-400/30 rounded-2xl p-5"
-          >
-            <div className="flex items-center gap-2 mb-4">
-              <div className="w-3 h-3 bg-lime-400 rounded-full" />
-              <Label className="text-lime-300 font-semibold">Team 2</Label>
-            </div>
-            <Input
-              value={team2Name}
-              onChange={(e) => setTeam2Name(e.target.value)}
-              placeholder="Team name (optional)"
-              className="mb-3 bg-slate-900/50 border-slate-700/50 text-white placeholder:text-slate-500 rounded-xl"
-            />
-            <datalist id="players-list-t2">
-              {players.map(p => <option key={p.id} value={p.name} />)}
-            </datalist>
-            <div className="space-y-2">
-              {team2Players.map((player, idx) => (
-                <Input
-                  key={idx}
-                  value={player}
-                  onChange={(e) => {
-                    const newPlayers = [...team2Players];
-                    newPlayers[idx] = e.target.value;
-                    setTeam2Players(newPlayers);
-                  }}
-                  list="players-list-t2"
-                  placeholder={`Player ${idx + 1} name`}
-                  className="bg-slate-900/50 border-slate-700/50 text-white placeholder:text-slate-500 rounded-xl"
-                />
-              ))}
-            </div>
-          </motion.div>
-
-          {/* Manage Players Link */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.28 }}
-          >
-            <Link to={createPageUrl('Players')}>
-              <Button
-                variant="outline"
-                className="w-full border-slate-700 hover:bg-slate-800 text-slate-300"
-              >
-                <UserPlus className="w-4 h-4 mr-2" />
-                Manage Players
-              </Button>
-            </Link>
-          </motion.div>
+          {/* Validation error */}
+          {validationError && (
+            <motion.div
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="flex items-center gap-2 bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-3"
+            >
+              <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+              <p className="text-sm text-red-300">{validationError}</p>
+            </motion.div>
+          )}
 
           {/* Start Button */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.3 }}
-          >
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }}>
             <Button
               onClick={handleCreateMatch}
-              disabled={isCreating}
-              className="w-full h-16 bg-gradient-to-r from-lime-400 to-emerald-500 hover:from-lime-300 hover:to-emerald-400 text-slate-900 text-lg font-semibold rounded-2xl shadow-lg shadow-lime-400/30"
+              disabled={isCreating || !hasEnoughPlayers}
+              className="w-full h-16 bg-gradient-to-r from-lime-400 to-emerald-500 hover:from-lime-300 hover:to-emerald-400 text-slate-900 text-lg font-semibold rounded-2xl shadow-lg shadow-lime-400/30 disabled:opacity-50"
             >
               <Play className="w-6 h-6 mr-2" />
               {isCreating ? 'Starting...' : 'Start Match'}

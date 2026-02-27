@@ -1,12 +1,11 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect } from 'react'; // already has useState
 import { base44 } from '@/api/base44Client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { createPageUrl } from '@/utils';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Calendar, Filter, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Calendar, RefreshCw } from 'lucide-react';
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import MatchCard from '@/components/match/MatchCard';
 import PointLog from '@/components/match/PointLog';
@@ -14,25 +13,29 @@ import PointLog from '@/components/match/PointLog';
 export default function History() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const urlParams = new URLSearchParams(window.location.search);
-  const initialSport = urlParams.get('sport') || 'all';
-  const [sportFilter, setSportFilter] = useState(initialSport);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [pullStartY, setPullStartY] = useState(0);
   const [pullDistance, setPullDistance] = useState(0);
+  const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'doubles' | 'singles'
   const contentRef = useRef(null);
 
+  const [activeGroupId, setActiveGroupId] = useState(null);
+
+  useEffect(() => {
+    base44.auth.me().then(u => setActiveGroupId(u?.activeGroupId || null)).catch(() => {});
+  }, []);
+
   const { data: matches, isLoading, refetch } = useQuery({
-    queryKey: ['matches', sportFilter],
-    queryFn: async () => {
-      if (sportFilter === 'all') {
-        return base44.entities.Match.filter({ status: 'completed' }, '-created_date', 50);
-      }
-      return base44.entities.Match.filter({ status: 'completed', sport: sportFilter }, '-created_date', 50);
-    },
+    queryKey: ['matches', activeGroupId],
+    queryFn: () => activeGroupId
+      ? base44.entities.Match.filter({ status: 'completed', group_id: activeGroupId }, '-created_date', 50)
+      : base44.entities.Match.filter({ status: 'completed' }, '-created_date', 50),
   });
 
-  const completedMatches = matches || [];
+  const allCompleted = matches || [];
+  const completedMatches = typeFilter === 'all'
+    ? allCompleted
+    : allCompleted.filter(m => (m.match_type || 'doubles') === typeFilter);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
@@ -99,7 +102,7 @@ export default function History() {
       
       <div className="max-w-lg mx-auto px-4 py-6 pb-24" style={{ paddingTop: 'calc(1.5rem + env(safe-area-inset-top))' }}>
         {/* Header */}
-        <div className="flex items-center gap-4 mb-6">
+        <div className="flex items-center gap-4 mb-4">
           <Button 
             variant="ghost" 
             size="icon"
@@ -120,16 +123,21 @@ export default function History() {
           </Button>
         </div>
 
-        {/* Filters */}
-        <div className="mb-6">
-          <Tabs value={sportFilter} onValueChange={setSportFilter}>
-            <TabsList className="bg-slate-800/50 border border-slate-700/50 p-1 w-full">
-              <TabsTrigger value="all" className="flex-1 data-[state=active]:bg-slate-700">All</TabsTrigger>
-              <TabsTrigger value="padel" className="flex-1 data-[state=active]:bg-slate-700">🎾 Padel</TabsTrigger>
-              <TabsTrigger value="mini_football" className="flex-1 data-[state=active]:bg-slate-700">⚽</TabsTrigger>
-              <TabsTrigger value="basketball_3x3" className="flex-1 data-[state=active]:bg-slate-700">🏀</TabsTrigger>
-            </TabsList>
-          </Tabs>
+        {/* Filter tabs */}
+        <div className="flex gap-2 mb-6">
+          {['all', 'doubles', 'singles'].map(f => (
+            <button
+              key={f}
+              onClick={() => setTypeFilter(f)}
+              className={`px-4 py-1.5 rounded-full text-sm font-medium transition-all capitalize ${
+                typeFilter === f
+                  ? 'bg-lime-400 text-slate-900'
+                  : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
+              }`}
+            >
+              {f === 'all' ? 'All' : f.charAt(0).toUpperCase() + f.slice(1)}
+            </button>
+          ))}
         </div>
 
         {/* Matches List */}

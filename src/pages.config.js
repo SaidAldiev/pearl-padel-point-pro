@@ -47,28 +47,30 @@
  *
  * The mainPage value must match a key in the PAGES object exactly.
  */
+import Groups from './pages/Groups';
 import History from './pages/History';
 import Home from './pages/Home';
 import LiveMatch from './pages/LiveMatch';
 import NewMatch from './pages/NewMatch';
+import NewTournament from './pages/NewTournament';
 import Players from './pages/Players';
 import Profile from './pages/Profile';
 import Standings from './pages/Standings';
 import Statistics from './pages/Statistics';
-import NewTournament from './pages/NewTournament';
 import __Layout from './Layout.jsx';
 
 
 export const PAGES = {
+    "Groups": Groups,
     "History": History,
     "Home": Home,
     "LiveMatch": LiveMatch,
     "NewMatch": NewMatch,
+    "NewTournament": NewTournament,
     "Players": Players,
     "Profile": Profile,
     "Standings": Standings,
     "Statistics": Statistics,
-    "NewTournament": NewTournament,
 }
 
 export const pagesConfig = {

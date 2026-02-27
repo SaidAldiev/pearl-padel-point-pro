@@ -1,19 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { base44 } from '@/api/base44Client';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { createPageUrl } from '@/utils';
 import { motion } from 'framer-motion';
-import { 
-  ArrowLeft, 
-  Camera, 
-  Save,
-  LogOut,
-  User
-} from 'lucide-react';
+import { ArrowLeft, Save, LogOut, User } from 'lucide-react';
+import { useGroup } from '@/components/groups/useGroup';
+import MyGroupsSection from '@/components/groups/MyGroupsSection';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   AlertDialog,
@@ -29,45 +25,77 @@ import { toast } from "sonner";
 
 export default function Profile() {
   const navigate = useNavigate();
-  const [user, setUser] = useState(null);
+  const queryClient = useQueryClient();
+  const { user, setUser, myPlayer: groupMyPlayer, activeGroupId, switchGroup } = useGroup();
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
-  const [formData, setFormData] = useState({
-    nickname: '',
-    favorite_sport: 'padel'
+  const [nickname, setNickname] = useState('');
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+
+  // Fetch all players once for uniqueness checks
+  const { data: allPlayers = [] } = useQuery({
+    queryKey: ['players'],
+    queryFn: () => base44.entities.Player.list('name'),
+    enabled: !!user,
   });
 
   useEffect(() => {
-    const loadUser = async () => {
-      const userData = await base44.auth.me();
-      setUser(userData);
-      setFormData({
-        nickname: userData.nickname || userData.full_name || '',
-        favorite_sport: userData.favorite_sport || 'padel'
-      });
-      setIsLoading(false);
-    };
-    loadUser();
-  }, []);
+    if (user !== null) setIsLoading(false);
+  }, [user]);
+
+  // The Player record linked to the current user (use groupMyPlayer as primary, fall back to local lookup)
+  const myPlayer = groupMyPlayer || allPlayers.find(p => p.email?.toLowerCase() === user?.email?.toLowerCase());
+
+  useEffect(() => {
+    if (myPlayer) setNickname(myPlayer.name);
+    else if (user) setNickname(user.full_name || '');
+  }, [myPlayer, user]);
 
   const handleSave = async () => {
+    const trimmed = nickname.trim();
+    if (!trimmed) {
+      toast.error('Nickname cannot be empty');
+      return;
+    }
+
+    // Uniqueness check: no other player can have this name
+    const conflict = allPlayers.find(
+      p => p.name.toLowerCase() === trimmed.toLowerCase() && p.id !== myPlayer?.id
+    );
+    if (conflict) {
+      toast.error('That nickname is already taken. Please choose another.');
+      return;
+    }
+
     setIsSaving(true);
-    await base44.auth.updateMe(formData);
+
+    if (myPlayer) {
+      // Update existing Player record
+      await base44.entities.Player.update(myPlayer.id, { name: trimmed });
+    } else {
+      // Create a new Player record linked to this user
+      await base44.entities.Player.create({
+        name: trimmed,
+        email: user.email,
+        status: 'active',
+      });
+    }
+
+    // Also keep auth nickname in sync for display elsewhere
+    await base44.auth.updateMe({ nickname: trimmed });
+
+    queryClient.invalidateQueries({ queryKey: ['players'] });
     toast.success('Profile updated!');
     setIsSaving(false);
   };
 
-  const handleLogout = () => {
-    base44.auth.logout();
-  };
-
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const handleLogout = () => base44.auth.logout();
 
   const handleDeleteAccount = async () => {
     try {
       await base44.auth.deleteMe();
       toast.success('Account deleted');
-    } catch (error) {
+    } catch {
       toast.error('Failed to delete account');
     }
   };
@@ -82,11 +110,11 @@ export default function Profile() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-emerald-950 via-slate-900 to-lime-950 text-white">
-      <div className="max-w-lg mx-auto px-4 py-6 pb-24">
+      <div className="max-w-lg mx-auto px-4 py-6 pb-24" style={{ paddingTop: 'calc(1.5rem + env(safe-area-inset-top))' }}>
         {/* Header */}
         <div className="flex items-center gap-4 mb-8">
-          <Button 
-            variant="ghost" 
+          <Button
+            variant="ghost"
             size="icon"
             onClick={() => navigate(createPageUrl('Home'))}
             className="text-slate-400 hover:text-white"
@@ -97,56 +125,46 @@ export default function Profile() {
         </div>
 
         {/* Avatar */}
-        <motion.div 
+        <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           className="flex flex-col items-center mb-8"
         >
-          <div className="relative">
-            <Avatar className="w-24 h-24 border-4 border-slate-700">
-              <AvatarImage src={user?.avatar_url} />
-              <AvatarFallback className="bg-gradient-to-br from-lime-400 to-emerald-500 text-slate-900 text-2xl">
-                {(formData.nickname || user?.email)?.[0]?.toUpperCase() || <User className="w-10 h-10" />}
-              </AvatarFallback>
-            </Avatar>
-          </div>
-          <p className="mt-4 text-lg font-semibold">{formData.nickname || 'Set your nickname'}</p>
+          <Avatar className="w-24 h-24 border-4 border-slate-700">
+            <AvatarImage src={myPlayer?.avatar_url || user?.avatar_url} />
+            <AvatarFallback className="bg-gradient-to-br from-lime-400 to-emerald-500 text-slate-900 text-2xl">
+              {(nickname || user?.email)?.[0]?.toUpperCase() || <User className="w-10 h-10" />}
+            </AvatarFallback>
+          </Avatar>
+          <p className="mt-4 text-lg font-semibold">{nickname || 'Set your nickname'}</p>
           <p className="text-slate-500 text-sm">{user?.email}</p>
+          {myPlayer && (
+            <p className="text-xs text-lime-500/70 mt-1">Player ID: {myPlayer.id.slice(0, 8)}…</p>
+          )}
         </motion.div>
 
         {/* Form */}
-        <motion.div 
+        <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1 }}
           className="space-y-6"
         >
           <div>
-            <Label className="text-slate-300 mb-2 block">Nickname</Label>
+            <Label className="text-slate-300 mb-2 block">Nickname <span className="text-slate-500 text-xs">(must be unique)</span></Label>
             <Input
-              value={formData.nickname}
-              onChange={(e) => setFormData({ ...formData, nickname: e.target.value })}
-              placeholder="Your display name"
+              value={nickname}
+              onChange={(e) => setNickname(e.target.value)}
+              placeholder="Your unique display name"
               className="h-14 bg-slate-800/50 border-slate-700/50 text-white placeholder:text-slate-500 rounded-2xl"
             />
           </div>
 
-          <div>
-            <Label className="text-slate-300 mb-2 block">Favorite Sport</Label>
-            <Select
-              value={formData.favorite_sport}
-              onValueChange={(value) => setFormData({ ...formData, favorite_sport: value })}
-            >
-              <SelectTrigger className="h-14 bg-slate-800/50 border-slate-700/50 text-white rounded-2xl">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="bg-slate-800 border-slate-700">
-                <SelectItem value="padel">🎾 Padel</SelectItem>
-                <SelectItem value="mini_football">⚽ Mini Football</SelectItem>
-                <SelectItem value="basketball_3x3">🏀 3x3 Basketball</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+          {!myPlayer && (
+            <p className="text-xs text-amber-400/80 bg-amber-400/10 border border-amber-400/20 rounded-xl px-4 py-3">
+              Save your nickname to create your player profile and appear in standings.
+            </p>
+          )}
 
           <Button
             onClick={handleSave}
@@ -157,6 +175,15 @@ export default function Profile() {
             {isSaving ? 'Saving...' : 'Save Changes'}
           </Button>
         </motion.div>
+
+        {/* My Groups */}
+        <MyGroupsSection
+          user={user}
+          myPlayer={myPlayer}
+          activeGroupId={activeGroupId}
+          switchGroup={switchGroup}
+          setUser={setUser}
+        />
 
         {/* Logout */}
         <motion.div
@@ -192,7 +219,6 @@ export default function Profile() {
         </motion.div>
       </div>
 
-      {/* Delete Account Confirmation */}
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent className="bg-slate-800 border-slate-700">
           <AlertDialogHeader>
@@ -205,10 +231,7 @@ export default function Profile() {
             <AlertDialogCancel className="bg-slate-700 text-white border-slate-600 hover:bg-slate-600">
               Cancel
             </AlertDialogCancel>
-            <AlertDialogAction 
-              onClick={handleDeleteAccount}
-              className="bg-red-600 hover:bg-red-700"
-            >
+            <AlertDialogAction onClick={handleDeleteAccount} className="bg-red-600 hover:bg-red-700">
               Delete Account
             </AlertDialogAction>
           </AlertDialogFooter>
